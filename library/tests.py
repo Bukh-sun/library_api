@@ -14,6 +14,9 @@ class BookAPITestCase(TestCase):
                                                    country='Soviet Union', birth_date=datetime(1933, 12, 17))
         self.author2 = Author.objects.create(first_name='Boris', last_name='Kagar',
                                              country='Russia', birth_date=datetime(1945, 12, 23))
+        self.author3 = Author.objects.create(first_name='Bob', last_name='Marley',
+                                             country='South Korea', birth_date=datetime(1948, 12, 24),
+                                             added_by=self.user)
         self.genre = Genre.objects.create(name='Test genre', brief_description='Test genre description')
         self.book = Book.objects.create(
             title='Shock therapy',
@@ -32,6 +35,12 @@ class BookAPITestCase(TestCase):
             author=self.author2,
             year_published=1960,
             description='History and geopolitics'
+        )
+        self.book4 = Book.objects.create(
+            title='Old boy',
+            author=self.author3,
+            year_published=1960,
+            description='Harsh story about revenge'
         )
 
     def test_get_book_list(self):
@@ -190,6 +199,7 @@ class BookAPITestCase(TestCase):
             'genres': [self.genre.id],
         }
         response = self.client.post(url, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.client.force_authenticate(user=self.user2)
         new_data = {
             'title': 'Something more terrible',
@@ -197,3 +207,47 @@ class BookAPITestCase(TestCase):
         new_url = f'/api/books/{response.data["id"]}/'
         response = self.client.patch(new_url, new_data, format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_author_delete_by_owner(self):
+        url = '/api/authors/'
+        self.client.force_authenticate(user=self.user)
+
+        data ={
+            'first_name': 'Frank',
+            'last_name': 'Herbert',
+            'country': 'USA',
+            'birth_date': '1990-01-01',
+        }
+        response = self.client.post(url, data, format='json')
+        new_url = f'/api/authors/{response.data["id"]}/'
+        response = self.client.delete(new_url, format='json')
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+        response = self.client.delete(new_url, format='json')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_author_delete_by_not_owner(self):
+        url = '/api/authors/'
+        self.client.force_authenticate(user=self.user)
+        data ={
+            'first_name': 'Frank',
+            'last_name': 'Herbert',
+            'country': 'USA',
+            'birth_date': '1990-01-01',
+        }
+        response = self.client.post(url, data, format='json')
+        author_id = response.data["id"]
+        new_url = f'/api/authors/{response.data["id"]}/'
+        self.client.force_authenticate(user=self.user2)
+        response = self.client.delete(new_url, format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Author.objects.filter(id=author_id).exists())
+
+    def test_author_with_books_protect_delete(self):
+        url = f'/api/authors/{self.author3.id}/'
+        self.client.force_authenticate(user=self.user)
+        response = self.client.delete(url, format='json')
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(Author.objects.filter(id=self.author3.id).exists())
+        self.assertTrue(Book.objects.filter(id=self.book4.id).exists())
+
